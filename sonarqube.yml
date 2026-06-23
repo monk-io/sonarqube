@@ -1,0 +1,91 @@
+namespace: sonarqube
+
+base:
+  defines: runnable
+  metadata:
+    name: SonarQube component base
+    description: |
+      Reusable SonarQube Community Build component. The base runnable does not include a concrete database;
+      inheriting templates must provide PostgreSQL connection settings, commonly from the catalog
+      postgresql/db package or a hosted Postgres-compatible package such as Neon.
+    tags: sonarqube, code-quality, static-analysis, component, postgresql
+    website: https://www.sonarsource.com/products/sonarqube/
+    source: https://github.com/SonarSource/sonarqube
+    publisher: monk.io
+    icon: https://assets-eu-01.kc-usercontent.com/fbd574af-e5ab-0147-7d50-8a393ee4a062/c47f3a8a-6f87-49d9-8c74-769bd8bcd1bd/sonarqube-icon.svg
+  permitted-secrets:
+    sonarqube-jdbc-url: true
+    sonarqube-jdbc-username: true
+    sonarqube-jdbc-password: true
+  variables:
+    sonarqube_image_tag:
+      type: string
+      value: "26.6.0.123539-community"
+      description: Public Docker Hub sonarqube image tag to run.
+    sonarqube_http_port:
+      type: int
+      value: 9000
+      description: HTTP port SonarQube listens on inside the container.
+    jdbc_url:
+      env: SONAR_JDBC_URL
+      type: string
+      value: <- secret("sonarqube-jdbc-url")
+      description: Sensitive JDBC URL for PostgreSQL; inheriting templates must set it from Monk connections or secret("sonarqube-jdbc-url").
+    jdbc_username:
+      env: SONAR_JDBC_USERNAME
+      type: string
+      value: <- secret("sonarqube-jdbc-username")
+      description: Sensitive PostgreSQL username; inheriting templates must set it from database package variables or secret("sonarqube-jdbc-username").
+    jdbc_password:
+      env: SONAR_JDBC_PASSWORD
+      type: string
+      value: <- secret("sonarqube-jdbc-password")
+      description: Sensitive PostgreSQL password; inheriting templates must set it from database package variables or secret("sonarqube-jdbc-password").
+    search_java_opts:
+      env: SONAR_SEARCH_JAVAADDITIONALOPTS
+      type: string
+      value: "-Dnode.store.allow_mmap=false"
+      description: Disables Elasticsearch mmap use so local and small-host deployments do not require privileged sysctl changes.
+    web_java_opts:
+      env: SONAR_WEB_JAVAOPTS
+      type: string
+      value: "-Xmx512m -Xms128m"
+      description: Java heap options for the SonarQube web process.
+    ce_java_opts:
+      env: SONAR_CE_JAVAOPTS
+      type: string
+      value: "-Xmx512m -Xms128m"
+      description: Java heap options for the SonarQube compute engine process.
+    data_volume_name:
+      type: string
+      value: sonarqube-data
+      description: Persistent Monk volume name for SonarQube data.
+    extensions_volume_name:
+      type: string
+      value: sonarqube-extensions
+      description: Persistent Monk volume name for installed SonarQube plugins and extensions.
+    logs_volume_name:
+      type: string
+      value: sonarqube-logs
+      description: Persistent Monk volume name for SonarQube logs.
+  containers:
+    sonarqube:
+      image: sonarqube
+      image-tag: <- $sonarqube_image_tag
+      memory: 3221225472
+      paths:
+        - <- `${volume-path}/${data_volume_name}:/opt/sonarqube/data`
+        - <- `${volume-path}/${extensions_volume_name}:/opt/sonarqube/extensions`
+        - <- `${volume-path}/${logs_volume_name}:/opt/sonarqube/logs`
+  services:
+    http:
+      description: SonarQube HTTP web UI and API service.
+      container: sonarqube
+      port: <- $sonarqube_http_port
+      protocol: tcp
+  checks:
+    readiness:
+      initialDelay: 90
+      period: 10
+      attempts: 90
+      code: <- `exec("sonarqube", "bash", "-lc", "curl -fsS http://127.0.0.1:9000/api/system/status >/dev/null && echo ok") contains?("ok")`

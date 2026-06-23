@@ -1,0 +1,235 @@
+namespace: sonarqube
+
+stack-postgres:
+  defines: runnable
+  inherits: postgresql/db
+  metadata:
+    name: SonarQube stack PostgreSQL
+    description: Production-oriented PostgreSQL database for the SonarQube standalone stack.
+    tags: sonarqube, postgresql, stack, production
+    website: https://www.postgresql.org/
+    source: https://github.com/postgres/postgres
+    publisher: monk.io
+  permitted-secrets:
+    sonarqube-db-password: true
+  variables:
+    db_user:
+      env: POSTGRES_USER
+      type: string
+      value: sonarqube
+      description: PostgreSQL user for SonarQube stack database.
+    db_pass:
+      env: POSTGRES_PASSWORD
+      type: string
+      value: <- secret("sonarqube-db-password")
+      description: Sensitive PostgreSQL password; set secret("sonarqube-db-password") or another plain secret name before inheriting production stacks.
+    db_name:
+      env: POSTGRES_DB
+      type: string
+      value: sonarqube
+      description: PostgreSQL database name for SonarQube stack database.
+  containers:
+    postgres:
+      image: postgres
+      image-tag: <- $version
+      paths:
+        - <- `${volume-path}/sonarqube-stack-postgresql:/var/lib/postgresql/data`
+  services:
+    postgres:
+      description: Internal PostgreSQL service used by the SonarQube production stack.
+      container: postgres
+      port: 5432
+      protocol: tcp
+  checks:
+    readiness:
+      initialDelay: 10
+      period: 5
+      attempts: 60
+      code: <- `exec("postgres", "pg_isready", "-U", "sonarqube", "-d", "sonarqube") contains?("accepting connections")`
+
+stack-app:
+  defines: runnable
+  inherits: sonarqube/base
+  metadata:
+    name: SonarQube standalone app
+    description: Production-oriented SonarQube app connected to PostgreSQL and exposed only through Monk ingress.
+    tags: sonarqube, code-quality, static-analysis, standalone, production
+    website: https://www.sonarsource.com/products/sonarqube/
+    source: https://github.com/SonarSource/sonarqube
+    publisher: monk.io
+  permitted-secrets:
+    sonarqube-db-password: true
+  connections:
+    database:
+      runnable: sonarqube/stack-postgres
+      service: postgres
+  depends:
+    wait-for:
+      runnables:
+        - sonarqube/stack-postgres
+      timeout: 120
+  variables:
+    jdbc_url:
+      env: SONAR_JDBC_URL
+      type: string
+      value: <- "jdbc:postgresql://" connection-hostname("database") ":" connection-port("database") "/sonarqube" concat-all
+      description: JDBC URL built from the Monk PostgreSQL connection.
+    jdbc_username:
+      env: SONAR_JDBC_USERNAME
+      type: string
+      value: sonarqube
+      description: PostgreSQL username used by SonarQube.
+    jdbc_password:
+      env: SONAR_JDBC_PASSWORD
+      type: string
+      value: <- secret("sonarqube-db-password")
+      description: Sensitive PostgreSQL password; set secret("sonarqube-db-password") or another plain secret name before inheriting production stacks.
+    data_volume_name:
+      type: string
+      value: sonarqube-stack-data
+      description: Persistent Monk volume name for production SonarQube data.
+    extensions_volume_name:
+      type: string
+      value: sonarqube-stack-extensions
+      description: Persistent Monk volume name for production SonarQube extensions.
+    logs_volume_name:
+      type: string
+      value: sonarqube-stack-logs
+      description: Persistent Monk volume name for production SonarQube logs.
+  services:
+    http:
+      description: SonarQube HTTP web UI and API service exposed by production Monk ingress.
+      container: sonarqube
+      port: <- $sonarqube_http_port
+      protocol: tcp
+      ingress-routes:
+        web:
+          path-prefix: /
+
+stack:
+  defines: process-group
+  metadata:
+    name: SonarQube standalone stack
+    description: |
+      Secure production-intended SonarQube stack with PostgreSQL, durable SonarQube storage,
+      no default database password, and ingress-only HTTP exposure.
+    tags: sonarqube, code-quality, postgresql, standalone, production
+    website: https://www.sonarsource.com/products/sonarqube/
+    source: https://github.com/SonarSource/sonarqube
+    publisher: monk.io
+  runnable-list:
+    - sonarqube/stack-postgres
+    - sonarqube/stack-app
+
+stack-local-postgres:
+  defines: runnable
+  inherits: postgresql/db
+  metadata:
+    name: SonarQube local stack PostgreSQL
+    description: Local verification PostgreSQL database for the standalone stack-local flavor.
+    tags: sonarqube, postgresql, stack, local
+    website: https://www.postgresql.org/
+    source: https://github.com/postgres/postgres
+    publisher: monk.io
+  variables:
+    db_user:
+      env: POSTGRES_USER
+      type: string
+      value: sonarqube
+      description: PostgreSQL user for the local standalone stack.
+    db_pass:
+      env: POSTGRES_PASSWORD
+      type: string
+      value: sonarqube-local-stack-postgres
+      description: Local-only PostgreSQL password for automated verification; use secret("sonarqube-db-password") when inheriting for production.
+    db_name:
+      env: POSTGRES_DB
+      type: string
+      value: sonarqube
+      description: PostgreSQL database name for the local standalone stack.
+  containers:
+    postgres:
+      image: postgres
+      image-tag: <- $version
+      paths:
+        - <- `${volume-path}/sonarqube-stack-local-postgresql:/var/lib/postgresql/data`
+  services:
+    postgres:
+      description: Internal PostgreSQL service used by the local standalone stack.
+      container: postgres
+      port: 5432
+      protocol: tcp
+  checks:
+    readiness:
+      initialDelay: 10
+      period: 5
+      attempts: 60
+      code: <- `exec("postgres", "pg_isready", "-U", "sonarqube", "-d", "sonarqube") contains?("accepting connections")`
+
+stack-local-app:
+  defines: runnable
+  inherits: sonarqube/base
+  metadata:
+    name: SonarQube standalone local app
+    description: Local standalone SonarQube app flavor published on localhost for external HTTP verification.
+    tags: sonarqube, code-quality, static-analysis, standalone, local
+    website: https://www.sonarsource.com/products/sonarqube/
+    source: https://github.com/SonarSource/sonarqube
+    publisher: monk.io
+  connections:
+    database:
+      runnable: sonarqube/stack-local-postgres
+      service: postgres
+  depends:
+    wait-for:
+      runnables:
+        - sonarqube/stack-local-postgres
+      timeout: 120
+  variables:
+    jdbc_url:
+      env: SONAR_JDBC_URL
+      type: string
+      value: <- "jdbc:postgresql://" connection-hostname("database") ":" connection-port("database") "/sonarqube" concat-all
+      description: JDBC URL built from the Monk PostgreSQL connection for local verification.
+    jdbc_username:
+      env: SONAR_JDBC_USERNAME
+      type: string
+      value: sonarqube
+      description: Local-only PostgreSQL username matching stack-local-postgres.
+    jdbc_password:
+      env: SONAR_JDBC_PASSWORD
+      type: string
+      value: sonarqube-local-stack-postgres
+      description: Local-only PostgreSQL password matching stack-local-postgres; use secret("sonarqube-db-password") when inheriting.
+    data_volume_name:
+      type: string
+      value: sonarqube-stack-local-data
+      description: Persistent Monk volume name for local stack SonarQube data.
+    extensions_volume_name:
+      type: string
+      value: sonarqube-stack-local-extensions
+      description: Persistent Monk volume name for local stack SonarQube extensions.
+    logs_volume_name:
+      type: string
+      value: sonarqube-stack-local-logs
+      description: Persistent Monk volume name for local stack SonarQube logs.
+  services:
+    http:
+      description: Published local SonarQube HTTP web UI and API service.
+      container: sonarqube
+      port: <- $sonarqube_http_port
+      protocol: tcp
+      host-port: 19001
+
+stack-local:
+  defines: process-group
+  metadata:
+    name: SonarQube standalone local stack
+    description: Local verification flavor for the SonarQube standalone stack with a published non-privileged host port.
+    tags: sonarqube, code-quality, postgresql, standalone, local
+    website: https://www.sonarsource.com/products/sonarqube/
+    source: https://github.com/SonarSource/sonarqube
+    publisher: monk.io
+  runnable-list:
+    - sonarqube/stack-local-postgres
+    - sonarqube/stack-local-app
