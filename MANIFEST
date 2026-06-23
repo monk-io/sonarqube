@@ -1,0 +1,3 @@
+REPO sonarqube
+LOAD sonarqube.yml sonarqube-example.yml sonarqube-stack.yml
+ENTRY sonarqube/stack-local
